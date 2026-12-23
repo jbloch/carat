@@ -1,4 +1,4 @@
 musicbrainzngs==0.7.1
-mutagen==1.47.0
-pillow==12.2.0
-requests==2.33.1
+mutagen==1.48.1
+pillow==13.0.0
+requests==2.34.2

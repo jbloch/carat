@@ -18,6 +18,7 @@ import re
 import threading
 import tkinter as tk
 import urllib.parse
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from tkinter import ttk, filedialog, messagebox, scrolledtext
@@ -33,10 +34,12 @@ from music_brainier import MusicBrainzMetadata
 from util import clean_path_arg
 
 _ActionEvent: TypeAlias = tuple[Literal["REVIEW", "SUFFIX"], carat.RipPlan]
-_DoneEvent: TypeAlias = (
-    tuple[Literal["SUCCESS"], carat.RipPlan]
-    | tuple[Literal["FAIL"], carat.RipPlan | None]
-)
+
+
+@dataclass(frozen=True)
+class _DoneEvent:
+    succeeded: bool
+    plan: carat.RipPlan | None = None
 
 CONFIG_FILE = Path.home() / ".carat_config.json"
 
@@ -168,7 +171,6 @@ class CaratGUI:
         except (OSError, TypeError):
             pass
 
-    # noinspection PyUnusedLocal
     def _evaluate_button_state(self, *_args: object) -> None:
         """Instantly updates the RIP button based on current inputs and state."""
         # State 3 Guard: If we are actively ripping, ignore typing
@@ -325,7 +327,6 @@ class CaratGUI:
         if (not name or name.endswith(':\\')) and platform.system() == "Windows":
             import ctypes
             volume_buf = ctypes.create_unicode_buffer(1024)
-            # noinspection PyUnresolvedReferences
             if ctypes.windll.kernel32.GetVolumeInformationW(str(p), volume_buf, 1024, None, None, None, None, 0):
                 name = volume_buf.value
 
@@ -386,7 +387,6 @@ class CaratGUI:
             self._user_touched_metadata = False  # Reset the manual edit lock for the new folder
             self._apply_autofill(path)
 
-    # noinspection PyUnusedLocal
     def _on_metadata_changed(self, *_args: str) -> None:
         """Marks the metadata as manually edited if the user types in the fields."""
         if not getattr(self, '_is_autofilling', False):
@@ -459,7 +459,7 @@ class CaratGUI:
                 revision = self.review_result
                 if revision is None:
                     logger.emit("[-] Rip cancelled by user during review.")
-                    self.done_queue.put(("FAIL", None))
+                    self.done_queue.put(_DoneEvent(False))
                     return
 
                 logger.emit("[+] Re-calculating Rip Plan based on user overrides...\n")
@@ -468,7 +468,7 @@ class CaratGUI:
             # Phase 2.5: Smart Overwrite Protection
             plan = self._enforce_overwrite_protection(plan)
             if not plan:
-                self.done_queue.put(("FAIL", None))
+                self.done_queue.put(_DoneEvent(False))
                 return
 
             # Phase 3: Execute rip plan
@@ -476,10 +476,10 @@ class CaratGUI:
             if not got_metadata:
                 logger.emit("[!] Note: Generic track titles ('Track 01', 'Track 02', ...) were used. "
                             "You can edit the generated CUE sheet or FLAC tags as desired.")
-            self.done_queue.put(("SUCCESS", plan))
+            self.done_queue.put(_DoneEvent(True, plan))
         except Exception as e:
             logger.emit(f"\n[!] Carat Engine Error: {str(e)}")
-            self.done_queue.put(("FAIL", None))
+            self.done_queue.put(_DoneEvent(False))
 
     def _enforce_overwrite_protection(self, plan: carat.RipPlan) -> carat.RipPlan | None:
         """
@@ -536,17 +536,17 @@ class CaratGUI:
 
             safe_plan = self._enforce_overwrite_protection(new_plan)
             if not safe_plan:
-                self.done_queue.put(("FAIL", old_plan))
+                self.done_queue.put(_DoneEvent(False, old_plan))
                 return
 
             got_metadata = carat.execute_album_rip(safe_plan)
             if not got_metadata:
                 logger.emit("[!] Note: Generic track titles ('Track 01', 'Track 02', ...) were used. "
                             "You can edit the generated CUE sheet or FLAC tags as desired.")
-            self.done_queue.put(("SUCCESS", safe_plan))
+            self.done_queue.put(_DoneEvent(True, safe_plan))
         except Exception as e:
             logger.emit(f"\n[!] Carat Engine Error during revise: {str(e)}")
-            self.done_queue.put(("FAIL", old_plan))
+            self.done_queue.put(_DoneEvent(False, old_plan))
 
     def _finalize_ui(self, success: bool, got_metadata: bool) -> None:
         self.progress_bar.stop()
@@ -580,7 +580,6 @@ class CaratGUI:
         except (OSError, tk.TclError):
             self.lbl_art.config(text="[Image Error]", image="")
 
-    # noinspection PyUnusedLocal
     def _change_cover_art(self, _event: object) -> None:
         """Allows user to click and replace the cover art manually."""
         if not self.current_cover_path: return
@@ -635,7 +634,7 @@ class CaratGUI:
 
         # --- Check for Rip Completion ---
         while not self.done_queue.empty():
-            status = self.done_queue.get_nowait()
+            event = self.done_queue.get_nowait()
 
             # Stop the progress bar and reset state
             self.progress_bar.stop()
@@ -643,8 +642,8 @@ class CaratGUI:
             self.is_ripping = False
             self.progress_var.set(100)
 
-            if status[0] == "SUCCESS":
-                plan = status[1]
+            plan = event.plan
+            if event.succeeded and plan is not None:
                 self.lbl_status.config(text="Idle")
                 self.btn_rip.config(
                     state="normal",
@@ -652,7 +651,6 @@ class CaratGUI:
                     command=lambda p=plan: self._trigger_post_rip_revise(p)
                 )
             else:
-                plan = status[1]
                 self.lbl_status.config(text="Failed / Cancelled")
                 if plan is not None:
                     # We have a plan! Guide them to the Revise flow to fix the collision.
@@ -707,7 +705,6 @@ class CaratGUI:
         while not self.art_queue.empty():
             self._display_cover(self.art_queue.get_nowait())
 
-        # noinspection PyTypeChecker
         self.parent.after(100, self._start_queue_poller)
 
     def _clear_console(self) -> None:

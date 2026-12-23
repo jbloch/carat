@@ -481,7 +481,7 @@ def find_primary_title(source_spec: str, artist: str, album: str, prefer_legacy:
         if candidates:
             logger.emit("\n[!] No MusicBrainz candidate matched any disc title's track count. "
                         "Falling back to topology-based title selection with generic track titles.")
-        valid_titles = [(t_idx, None) for t_idx, info in titles.items() if info.score > 0]
+        valid_titles.extend((t_idx, None) for t_idx, info in titles.items() if info.score > 0)
 
     # noinspection PyShadowingNames
     def sort_key(item: tuple[str, MusicBrainzMetadata | None]) -> tuple[int, int, int, int]:
@@ -602,7 +602,6 @@ class Toolset:
 
     @staticmethod
     def _find(name: str, prospects: list[str] | None = None) -> str | None:
-        # noinspection PyDeprecation
         found = shutil.which(name)
         if found: return found
 
@@ -859,7 +858,7 @@ def merge_folder_to_master_mkv(directory_path: Path, ssd_path: Path) -> Path:
 # We do all of our work in a temp directory, which will contain a huge MKV. The following code ensures that the
 # contents of this directory get deleted, come hell or highwater (though they might survive a BSOD or power outage).
 # Similarly, the heavy lifting is done by a background process, and we must track that process so we can kill it
-# if the tool dies or is terminated, e.g., by clicking the close button, while a rip is in progress.
+# if the tool dies or is terminated (e.g., by clicking the close button while a rip is in progress).
 TMP_DIR: Path = Path(tempfile.mkdtemp(prefix="carat_"))
 _active_subprocess: subprocess.Popen[str] | None = None  # Tracks the currently running tool
 
@@ -897,7 +896,6 @@ atexit.register(clean_up)  # Ensure _clean_up gets called for all but the most a
 
 
 # Catch OS-level interruptions (Ctrl+C, normal termination signals)
-# noinspection PyUnusedLocal
 def _signal_handler(_signum: object, _frame: object) -> NoReturn:
     clean_up()
     os._exit(1)
@@ -1020,7 +1018,8 @@ def generate_topology_from_mkv(mkv_path: Path) -> dict[str, TitleInfo]:
     streams: dict[int, str] = {}
     atmos_streams: set[int] = set()
 
-    for stream in probe_data.get("streams", []):
+    probe_streams: list[FFprobeStream] = probe_data.get("streams", [])
+    for stream in probe_streams:
         if stream.get("codec_type") == "audio":
             idx = stream.get("index")
             if idx is None:
